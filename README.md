@@ -31,6 +31,8 @@ Continue reading [here](https://github.com/allure-framework/allure-report-storag
 
 Continue reading [here](https://github.com/allure-framework/allure-report-storage/blob/main/docs/cloudflare.md).
 
+For the Monnett deploy with the Google login, read [Monnett setup: Cloudflare and Google login](docs/monnett-setup.md).
+
 ## Usage
 
 ### Access token generation

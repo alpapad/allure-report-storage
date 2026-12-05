@@ -10,6 +10,8 @@ Use Allure Report Storage as a Cloudflare Worker.
 - 📢 [Official annoucements](https://github.com/orgs/allure-framework/discussions/categories/announcements) – be in touch with the latest updates
 - 💬 [General Discussion](https://github.com/orgs/allure-framework/discussions/categories/general-discussion)  – engage in casual conversations, share insights and ideas with the community
 
+> For the Monnett deploy with the Google login and the runs page, read [Monnett setup](monnett-setup.md).
+
 ## Requirements
 
 - Cloudflare account with a D1 database and an R2 bucket
