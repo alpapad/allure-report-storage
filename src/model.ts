@@ -72,8 +72,16 @@ export interface SqliteReportRepositoryOptions {
   databasePath: string;
 }
 
+export interface GoogleAuthOptions {
+  allowedDomain?: string;
+  clientId: string;
+  clientSecret: string;
+  sessionTtlSeconds: number;
+}
+
 export interface AppVariables {
   accessToken: string;
+  googleAuth: GoogleAuthOptions | undefined;
   fileStore: StaticFileStore;
   mainBranch: string;
   publicUrl: string | undefined;
@@ -92,6 +100,7 @@ export type MaybePromise<T> = T | Promise<T>;
 export interface AppContextOptions {
   accessToken: string;
   fileStore: StaticFileStore;
+  googleAuth?: GoogleAuthOptions;
   mainBranch?: string;
   publicUrl?: string;
   repositories: Repositories;
@@ -121,6 +130,9 @@ export type BuildHttpAppOptions<Bindings extends object = Record<string, never>>
 
 type WorkerVariableName =
   | "ACCESS_TOKEN"
+  | "GOOGLE_ALLOWED_DOMAIN"
+  | "GOOGLE_CLIENT_ID"
+  | "GOOGLE_CLIENT_SECRET"
   | "MAIN_BRANCH"
   | "R2_ASSETS_PREFIX"
   | "R2_PREFIX"
@@ -133,6 +145,9 @@ type WorkerVariableName =
 
 export type WorkerBindings = Omit<WorkerEnv, WorkerVariableName> & {
   ACCESS_TOKEN?: string;
+  GOOGLE_ALLOWED_DOMAIN?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
   MAIN_BRANCH?: string;
   PUBLIC_URL?: string;
   R2_ASSETS_PREFIX?: string;

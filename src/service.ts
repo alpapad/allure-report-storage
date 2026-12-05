@@ -1,4 +1,5 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import { logger } from "hono/logger";
 import { getMimeType } from "hono/utils/mime";
@@ -8,6 +9,22 @@ import type { LatestCompletedReport } from "./repositories/api.js";
 import { StorageOperationError } from "./storage/errors.js";
 import { createAccessTokenSecret, decodeAccessToken, encodeAccessToken, hashAccessToken } from "./utils/accessToken.js";
 import { createErrorLog } from "./utils/error.js";
+import {
+  OAUTH_COOKIE,
+  OAUTH_COOKIE_TTL_SECONDS,
+  SESSION_COOKIE,
+  buildAuthorizationUrl,
+  createPkceChallenge,
+  createSessionCookieValue,
+  exchangeCodeForIdToken,
+  randomToken,
+  renderAuthPage,
+  sanitizeNext,
+  signPayload,
+  validateIdToken,
+  verifyPayload,
+  verifySessionCookieValue,
+} from "./utils/googleAuth.js";
 import {
   createHistoryResponse,
   listCompleteHistory,
@@ -36,6 +53,7 @@ import {
   renderReportsTreePage,
 } from "./utils/reports.js";
 import { cleanupReportRetentionScope } from "./utils/retention.js";
+import { loadRecentRuns, renderRunsPage } from "./utils/runs.js";
 
 type MultipartUploadItem = {
   file: Blob;
@@ -286,6 +304,7 @@ export const createHttpApp = <Bindings extends object = Record<string, never>>(
 
     c.set("accessToken", requireEnvValue(appContext.accessToken, "ACCESS_TOKEN"));
     c.set("fileStore", appContext.fileStore);
+    c.set("googleAuth", appContext.googleAuth);
     c.set("mainBranch", normalizeMainBranch(appContext.mainBranch));
     c.set("publicUrl", appContext.publicUrl);
     c.set("repositories", appContext.repositories);
@@ -295,27 +314,161 @@ export const createHttpApp = <Bindings extends object = Record<string, never>>(
     return next();
   });
 
+  const hasValidBearerToken = async (c: Context<AppEnv<Bindings>>): Promise<boolean> => {
+    const bearerToken = parseBearerToken(c.req.header("authorization"));
+    const payload = bearerToken ? await decodeAccessToken(bearerToken, c.get("secret")) : null;
+
+    if (!payload) {
+      return false;
+    }
+
+    const storedAccessToken = await c
+      .get("repositories")
+      .accessTokens.findByAccessTokenHash(await hashAccessToken(payload.accessToken));
+
+    return Boolean(storedAccessToken);
+  };
+
   app.use(async (c, next) => {
     const pathname = new URL(c.req.url).pathname;
 
-    if (isApiPath(pathname) && !isPublicApiRequest(pathname)) {
-      const bearerToken = parseBearerToken(c.req.header("authorization"));
-      const payload = bearerToken ? await decodeAccessToken(bearerToken, c.get("secret")) : null;
-
-      if (!payload) {
-        return unauthorizedResponse(c);
-      }
-
-      const storedAccessToken = await c
-        .get("repositories")
-        .accessTokens.findByAccessTokenHash(await hashAccessToken(payload.accessToken));
-
-      if (!storedAccessToken) {
-        return unauthorizedResponse(c);
-      }
+    if (isApiPath(pathname) && !isPublicApiRequest(pathname) && !(await hasValidBearerToken(c))) {
+      return unauthorizedResponse(c);
     }
 
     await next();
+  });
+
+  // Optional Google login guard for everything that is neither /api/* nor /auth/*.
+  app.use(async (c, next) => {
+    const pathname = new URL(c.req.url).pathname;
+
+    if (!c.get("googleAuth") || isApiPath(pathname) || pathname === "/auth" || pathname.startsWith("/auth/")) {
+      return next();
+    }
+
+    if (
+      (await hasValidBearerToken(c)) ||
+      (await verifySessionCookieValue(getCookie(c, SESSION_COOKIE), c.get("secret")))
+    ) {
+      return next();
+    }
+
+    const url = new URL(c.req.url);
+    const wantsHtml = (c.req.header("accept") ?? "").includes("text/html");
+
+    if ((c.req.method === "GET" || c.req.method === "HEAD") && wantsHtml) {
+      return c.redirect(`/auth/login?next=${encodeURIComponent(url.pathname + url.search)}`, 302);
+    }
+
+    return c.json({ error: "unauthorized" }, 401);
+  });
+
+  const redirectUriFor = (c: Context<AppEnv<Bindings>>): string =>
+    `${c.get("publicUrl") ?? new URL(c.req.url).origin}/auth/callback`;
+
+  const authFailure = (c: Context<AppEnv<Bindings>>, message: string) => {
+    deleteCookie(c, OAUTH_COOKIE, { path: "/" });
+
+    return c.html(renderAuthPage("Access denied", message, { href: "/auth/login", label: "Try again" }), 403);
+  };
+
+  app.get("/auth/login", async (c) => {
+    const config = c.get("googleAuth");
+
+    if (!config) {
+      return c.json({ error: "not found" }, 404);
+    }
+
+    const state = randomToken();
+    const verifier = randomToken(48);
+    const next = sanitizeNext(c.req.query("next"));
+    const exp = Math.floor(Date.now() / 1000) + OAUTH_COOKIE_TTL_SECONDS;
+
+    setCookie(c, OAUTH_COOKIE, await signPayload({ exp, next, state, verifier }, c.get("secret")), {
+      httpOnly: true,
+      maxAge: OAUTH_COOKIE_TTL_SECONDS,
+      path: "/",
+      sameSite: "Lax",
+      secure: true,
+    });
+
+    return c.redirect(
+      buildAuthorizationUrl({
+        challenge: await createPkceChallenge(verifier),
+        config,
+        redirectUri: redirectUriFor(c),
+        state,
+      }),
+      302,
+    );
+  });
+
+  app.get("/auth/callback", async (c) => {
+    const config = c.get("googleAuth");
+
+    if (!config) {
+      return c.json({ error: "not found" }, 404);
+    }
+
+    const saved = await verifyPayload<{ exp: number; next: string; state: string; verifier: string }>(
+      getCookie(c, OAUTH_COOKIE),
+      c.get("secret"),
+    );
+    const state = c.req.query("state");
+    const code = c.req.query("code");
+
+    if (!saved || !state || state !== saved.state || !code || c.req.query("error")) {
+      return authFailure(c, "Sign-in failed.");
+    }
+
+    let idToken: string | null = null;
+
+    try {
+      idToken = await exchangeCodeForIdToken({
+        code,
+        config,
+        redirectUri: redirectUriFor(c),
+        verifier: saved.verifier,
+      });
+    } catch (error: unknown) {
+      console.error(createErrorLog("google token exchange failed", error));
+    }
+
+    const email = idToken ? validateIdToken(idToken, config) : null;
+
+    if (!email) {
+      return authFailure(c, "Sign-in failed or this account is not allowed.");
+    }
+
+    deleteCookie(c, OAUTH_COOKIE, { path: "/" });
+    setCookie(c, SESSION_COOKIE, await createSessionCookieValue(email, c.get("secret"), config.sessionTtlSeconds), {
+      httpOnly: true,
+      maxAge: config.sessionTtlSeconds,
+      path: "/",
+      sameSite: "Lax",
+      secure: true,
+    });
+
+    return c.redirect(sanitizeNext(saved.next), 302);
+  });
+
+  app.get("/auth/logout", (c) => {
+    deleteCookie(c, SESSION_COOKIE, { path: "/" });
+
+    return c.html(renderAuthPage("Signed out", "You have been signed out.", { href: "/auth/login", label: "Sign in" }));
+  });
+
+  app.get("/auth/whoami", async (c) => {
+    const session = c.get("googleAuth")
+      ? await verifySessionCookieValue(getCookie(c, SESSION_COOKIE), c.get("secret"))
+      : null;
+
+    if (!session) {
+      return c.json({ error: "unauthorized" }, 401);
+    }
+
+    return c.json({ email: session.email }, 200);
   });
 
   app.get("/api/ping", (c) => {
@@ -669,6 +822,18 @@ export const createHttpApp = <Bindings extends object = Record<string, never>>(
     }
 
     return createHistoryResponse(history);
+  });
+
+  app.get("/", async (c) => {
+    const repo = normalizeStringParam(c.req.query("repo")) ?? undefined;
+    const branch = repo ? (normalizeStringParam(c.req.query("branch")) ?? undefined) : undefined;
+    const filter = { branch, repo };
+    const rows = await loadRecentRuns(c.get("repositories").reports, c.get("fileStore"), filter);
+    const session = c.get("googleAuth")
+      ? await verifySessionCookieValue(getCookie(c, SESSION_COOKIE), c.get("secret"))
+      : null;
+
+    return c.html(renderRunsPage({ email: session?.email, filter, rows }), 200);
   });
 
   app.get("/reports/tree", async (c) => {

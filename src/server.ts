@@ -11,6 +11,7 @@ import { SqliteReportRepository } from "./repositories/sqlite/reports.js";
 import { FsStore } from "./storage/fs.js";
 import { S3Store } from "./storage/s3.js";
 import { createErrorLog } from "./utils/error.js";
+import { DEFAULT_SESSION_TTL_SECONDS } from "./utils/googleAuth.js";
 import { normalizePublicUrl } from "./utils/http.js";
 import { cleanupReportRetention, parseRetentionPolicy } from "./utils/retention.js";
 
@@ -165,6 +166,20 @@ const startRetentionSweep = (input: {
   return task;
 };
 
+const createGoogleAuth = () => {
+  const clientId = optionalEnv("GOOGLE_CLIENT_ID");
+  const clientSecret = optionalEnv("GOOGLE_CLIENT_SECRET");
+
+  return clientId && clientSecret
+    ? {
+        allowedDomain: optionalEnv("GOOGLE_ALLOWED_DOMAIN"),
+        clientId,
+        clientSecret,
+        sessionTtlSeconds: DEFAULT_SESSION_TTL_SECONDS,
+      }
+    : undefined;
+};
+
 const main = async (): Promise<void> => {
   if (typeof accessToken !== "string" || accessToken.trim().length === 0) {
     throw new Error("ACCESS_TOKEN environment variable is required");
@@ -180,7 +195,16 @@ const main = async (): Promise<void> => {
     reports: await SqliteReportRepository.create({ databasePath }),
   };
   const fileStore = createFileStore();
-  const app = await buildApp({ repositories, fileStore, accessToken, mainBranch, publicUrl, retentionPolicy, secret });
+  const app = await buildApp({
+    repositories,
+    fileStore,
+    accessToken,
+    googleAuth: createGoogleAuth(),
+    mainBranch,
+    publicUrl,
+    retentionPolicy,
+    secret,
+  });
 
   startRetentionSweep({ fileStore, repositories });
 

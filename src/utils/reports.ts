@@ -73,7 +73,7 @@ const reportLogoSvg = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewB
     </defs>
 </svg>`;
 
-const escapeHtml = (value: string): string => value.replace(/[&"'<>]/g, (character) => htmlEscapeMap[character]);
+export const escapeHtml = (value: string): string => value.replace(/[&"'<>]/g, (character) => htmlEscapeMap[character]);
 
 const reportCreatedAtFormatter = new Intl.DateTimeFormat("en-US", {
   day: "numeric",
@@ -142,24 +142,7 @@ export const buildReportFileUrl = (reportId: string, ...segments: string[]): str
 
 export const createReportId = (): string => crypto.randomUUID();
 
-export const renderReportsTreePage = (input: { mainBranch: string; repo: string; reports: Report[] }): string => {
-  const groupedReports = groupReportsByBranch(input.reports);
-  const mainBranchReports = groupedReports.get(input.mainBranch) ?? [];
-  const childBranches = Array.from(groupedReports.keys())
-    .filter((branch) => branch !== input.mainBranch)
-    .sort((left, right) => left.localeCompare(right));
-
-  const treeHtml = renderBranchNode(
-    input.mainBranch,
-    [
-      ...mainBranchReports.map(renderReportItem),
-      ...childBranches.map((branch) =>
-        renderBranchNode(branch, (groupedReports.get(branch) ?? []).map(renderReportItem).join("")),
-      ),
-    ].join(""),
-  );
-
-  return `<!doctype html>
+export const renderPage = (contentHtml: string, extraCss = ""): string => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -208,13 +191,33 @@ ul {
   margin: 0;
   padding-left: 16px;
 }
+${extraCss}
 </style>
 </head>
 <body>
 <main>
 <div class="logo">${reportLogoSvg}</div>
-<ul>${treeHtml}</ul>
+${contentHtml}
 </main>
 </body>
 </html>`;
+
+export const renderReportsTreePage = (input: { mainBranch: string; repo: string; reports: Report[] }): string => {
+  const groupedReports = groupReportsByBranch(input.reports);
+  const mainBranchReports = groupedReports.get(input.mainBranch) ?? [];
+  const childBranches = Array.from(groupedReports.keys())
+    .filter((branch) => branch !== input.mainBranch)
+    .sort((left, right) => left.localeCompare(right));
+
+  const treeHtml = renderBranchNode(
+    input.mainBranch,
+    [
+      ...mainBranchReports.map(renderReportItem),
+      ...childBranches.map((branch) =>
+        renderBranchNode(branch, (groupedReports.get(branch) ?? []).map(renderReportItem).join("")),
+      ),
+    ].join(""),
+  );
+
+  return renderPage(`<ul>${treeHtml}</ul>`);
 };

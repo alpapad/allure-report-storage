@@ -9,7 +9,7 @@ crons = ["0 3 * * *"]
 [[d1_databases]]
 binding = "REPORTS_DB"
 database_name = "allure-report-storage"
-database_id = "replace-with-d1-database-id"
+database_id = "2f7fc586-0259-4fea-a3e0-1f27f266bd83"
 migrations_dir = "migrations"
 
 [[r2_buckets]]
@@ -17,11 +17,12 @@ binding = "REPORTS_BUCKET"
 bucket_name = "allure-report-storage"
 
 [vars]
-ACCESS_TOKEN = "change-me"
+# ACCESS_TOKEN and SECRET are Worker secrets (wrangler secret put), never vars: a var would ship "change-me".
 MAIN_BRANCH = "main"
-SECRET = "change-me-secret"
-# Optional report retention. Uncomment to enable.
-# REPORT_RETENTION_MAX_REPORTS_PER_BRANCH = "20"
-# REPORT_RETENTION_MAX_REPORT_AGE_DAYS = "30"
-# REPORT_RETENTION_STALE_BRANCH_DAYS = "30"
+# GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are Worker secrets (wrangler secret put); Google login is enabled when both are set.
+GOOGLE_ALLOWED_DOMAIN = "monnet.social"
+# Report retention: keeps R2 inside the free tier (about 22 MB and 3,400 objects per e2e report).
+REPORT_RETENTION_MAX_REPORTS_PER_BRANCH = "10"
+REPORT_RETENTION_MAX_REPORT_AGE_DAYS = "30"
+REPORT_RETENTION_STALE_BRANCH_DAYS = "14"
 # REPORT_RETENTION_PROTECTED_BRANCHES = "main,master,dev"

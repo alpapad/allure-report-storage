@@ -4,6 +4,7 @@ import { D1ProjectRepository } from "./repositories/d1/projects.js";
 import { D1ReportRepository } from "./repositories/d1/reports.js";
 import { createHttpApp } from "./service.js";
 import { R2Store } from "./storage/r2.js";
+import { DEFAULT_SESSION_TTL_SECONDS } from "./utils/googleAuth.js";
 import { normalizePublicUrl } from "./utils/http.js";
 import { cleanupReportRetention, parseRetentionPolicy } from "./utils/retention.js";
 
@@ -27,6 +28,20 @@ const requiredString = (value: string | undefined, name: string): string => {
 
 const optionalString = (value: string | undefined): string | undefined => value?.trim() || undefined;
 
+const createGoogleAuth = (env: WorkerBindings) => {
+  const clientId = optionalString(env.GOOGLE_CLIENT_ID);
+  const clientSecret = optionalString(env.GOOGLE_CLIENT_SECRET);
+
+  return clientId && clientSecret
+    ? {
+        allowedDomain: optionalString(env.GOOGLE_ALLOWED_DOMAIN),
+        clientId,
+        clientSecret,
+        sessionTtlSeconds: DEFAULT_SESSION_TTL_SECONDS,
+      }
+    : undefined;
+};
+
 const createContext = async (env: WorkerBindings) => ({
   accessToken: requiredString(env.ACCESS_TOKEN, "ACCESS_TOKEN"),
   fileStore: new R2Store({
@@ -35,6 +50,7 @@ const createContext = async (env: WorkerBindings) => ({
     prefix: optionalString(env.R2_PREFIX),
     reportsPrefix: optionalString(env.R2_REPORTS_PREFIX),
   }),
+  googleAuth: createGoogleAuth(env),
   mainBranch: optionalString(env.MAIN_BRANCH),
   publicUrl: normalizePublicUrl(env.PUBLIC_URL),
   repositories: {
